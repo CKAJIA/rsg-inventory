@@ -103,6 +103,8 @@ end)
 RegisterNUICallback('CloseInventory', function(data, cb)
     if not validateToken(data and data.token) then cb('ok') return end
     SetNuiFocus(false, false)
+    -- bss-hud: вернуть показатели, мини-карту и обычный режим денег.
+    TriggerEvent('bss-hud:client:SetHudVisible', true, true, false)
     if data and data.name then
         if data.name:find('trunk-') then
             CloseTrunk()

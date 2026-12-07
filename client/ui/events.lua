@@ -225,6 +225,8 @@ RegisterNetEvent('rsg-inventory:client:openInventory', function(items, other, se
     local config = require 'shared.config'
     local labels = buildLabels()
     SetNuiFocus(true, true) -- focus mouse and keyboard on NUI
+    -- bss-hud: скрыть показатели и мини-карту, показать деньги (hud, radar, money).
+    TriggerEvent('bss-hud:client:SetHudVisible', false, false, true)
 	
     SendNUIMessage({
         action     = 'open',

@@ -100,14 +100,25 @@ exports('CanAddItem', function(name, amount, info)
     return fits, not fits and 'slots' or nil
 end)
 
+-- Просит игру перечитать подсказки предметов мира. Их содержимое зависит от
+-- инвентаря: скрипты отвечают на EVENT_ITEM_PROMPT_INFO_REQUEST и сами решают,
+-- доступны ли «Осмотреть» и «Взять». Этим же нативом магазин оживляет свои
+-- кнопки после изменения состояния. Без параметров; в офлайн-тестах Citizen нет.
+local function refreshWorldItemPrompts()
+    if not Citizen or not Citizen.InvokeNative then return end
+    pcall(Citizen.InvokeNative, 0x9B4E793B1CB6550A)
+end
+
 -- Полная синхронизация обновляет кеш даже при сохранении прежней ссылки на таблицу items.
 RegisterNetEvent('RSGCore:Player:SetPlayerData', function(data)
     playerData, initialized = data, true
     rebuild(data and data.items)
+    refreshWorldItemPrompts()
 end)
 RegisterNetEvent('RSGCore:Client:OnPlayerLoaded', function()
     playerData, initialized = RSGCore.Functions.GetPlayerData(), true
     rebuild(playerData and playerData.items)
+    refreshWorldItemPrompts()
 end)
 RegisterNetEvent('RSGCore:Client:OnPlayerUnload', function()
     -- После выхода не подтягиваем старый снимок из ядра при очередном вызове композита.

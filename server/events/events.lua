@@ -207,6 +207,16 @@ RegisterNetEvent('rsg-inventory:server:SetInventoryData', function(fromInventory
         end
     end
 
+    -- Тайник должен быть открыт именно этим игроком (OpenInventory ставит isOpen = source).
+    -- Иначе подделанным событием можно брать из любого тайника без координат.
+    for _, invName in pairs({ fromInventory, toInventory }) do
+        local _, invType = Inventory.GetIdentifier(invName, src)
+        if invType == Inventory.TYPES.STASH then
+            local stash = Inventories[invName]
+            if not stash or stash.isOpen ~= src then return end
+        end
+    end
+
     local fromId, fromType = Inventory.GetIdentifier(fromInventory, src)
     local toId, toType = Inventory.GetIdentifier(toInventory, src)
     if fromId ~= toId then isMove = true end
@@ -351,9 +361,18 @@ RegisterNetEvent('rsg-inventory:server:openStash', function(stashId)
         })
     end
 
-    -- Additional distance check for world stashes
+    -- С клиента открываются только тайники с известными координатами рядом с игроком.
+    -- Тайники без координат открывают серверные ресурсы через экспорт OpenInventory.
     local stashCoords = Inventory.GetCoords(stashId, src)
-    if stashCoords then
+    if not stashCoords then
+        return TriggerClientEvent('ox_lib:notify', src, {
+            title = locale('error.error'),
+            description = locale('error.stash_too_far'),
+            type = 'error',
+            duration = 5000
+        })
+    end
+    do
         local playerCoords = GetEntityCoords(GetPlayerPed(src))
         local distance = #(playerCoords - stashCoords)
 
