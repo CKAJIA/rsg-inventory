@@ -252,11 +252,17 @@ end)
 ------------------------------------------------
 -- on money change
 ------------------------------------------------
-RegisterNetEvent('hud:client:OnMoneyChange', function(type, amount, isMinus)
-	local Player = RSGCore.Functions.GetPlayerData()
-    
-	SendNUIMessage({
+-- Сумму берём из самих данных игрока. rsg-core отправляет hud:client:OnMoneyChange
+-- раньше новых PlayerData, поэтому чтение данных ядра в том событии давало прошлую сумму:
+-- после переноса стопки денег окно оставалось на сумме без этой стопки.
+-- Каждое изменение денег в rsg-core заканчивается этим событием. Окно обновляем только при смене суммы.
+local shownCash
+RegisterNetEvent('RSGCore:Player:SetPlayerData', function(data)
+    local cash = type(data) == 'table' and type(data.money) == 'table' and data.money.cash
+    if type(cash) ~= 'number' or cash == shownCash then return end
+    shownCash = cash
+    SendNUIMessage({
         action = 'updateMoney',
-        cash      = Player.money.cash,         -- player's money
+        cash = cash,
     })
 end)

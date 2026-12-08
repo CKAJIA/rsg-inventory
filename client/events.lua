@@ -22,3 +22,16 @@ RegisterNetEvent('rsg-inventory:client:giveAnim', function()
     TaskPlayAnim(cache.ped, dict, 'small_fish_give_player', 8.0, 1.0, -1, 16, 0, false, false, false)
     RemoveAnimDict(dict) -- clean up animation dict from memory
 end)
+
+-- Оружие ушло из инвентаря: снимаем экземпляр с этим номером, в руках или в кобуре.
+-- rsg-weapons переключает оружие: для надетого экземпляра его же событие UseWeapon снимает
+-- оружие и сохраняет снятие, поэтому после перезахода оно не появится снова.
+-- Повторное событие ничего не делает: снятого номера уже нет в списке надетых.
+RegisterNetEvent('rsg-inventory:client:checkWeapon', function(weaponName, serial)
+    if not serial or GetResourceState('rsg-weapons') ~= 'started' then return end
+    local used = exports['rsg-weapons']:GetUsedWeapons()
+    local entry = used and used[tostring(serial)]
+    if entry and entry.data then
+        TriggerEvent('rsg-weapons:client:UseWeapon', entry.data)
+    end
+end)

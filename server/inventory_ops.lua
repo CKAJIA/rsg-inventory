@@ -151,6 +151,13 @@ function Inventory.NotifyTransferFull(sender, recipient, reason)
     })
 end
 
+-- Перенос внутри своего инвентаря: списание уже прошло, а добавление в целевой слот нет.
+-- Возвращаем предмет в исходный слот и присылаем окну настоящее состояние.
+local function rollbackOwnMove(src, id, name, amount, slot, info)
+    Inventory.AddItemStrict(id, name, amount, slot, info, 'rollback own move')
+    TriggerClientEvent('rsg-inventory:client:updateInventory', src)
+end
+
 -- Объединяет fromItem с совместимым toItem (стакинг). Для разных контейнеров сначала
 -- проверяет вместимость получателя на toAmount; при отказе — SaveStash + закрытие обоих инвентарей.
 -- При неудачной выдаче в toId откатывает списание обратно в fromId.
@@ -168,8 +175,9 @@ function Inventory.TryStackItems(src, fromId, toId, fromSlot, toSlot, fromItem, 
             end
         end
     else
-        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'stacked item', isMove) then
-            Inventory.AddItemStrict(toId, toItem.name, toAmount, toSlot, toItem.info, 'stacked item')
+        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'stacked item', isMove)
+            and not Inventory.AddItemStrict(toId, toItem.name, toAmount, toSlot, toItem.info, 'stacked item') then
+            rollbackOwnMove(src, fromId, fromItem.name, toAmount, fromSlot, fromItem.info)
         end
     end
 end
@@ -189,8 +197,9 @@ function Inventory.TrySplitItem(src, fromId, toId, fromSlot, toSlot, fromItem, t
             end
         end
     else
-        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'split item', isMove) then
-            Inventory.AddItemStrict(toId, fromItem.name, toAmount, toSlot, fromItem.info, 'split item')
+        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'split item', isMove)
+            and not Inventory.AddItemStrict(toId, fromItem.name, toAmount, toSlot, fromItem.info, 'split item') then
+            rollbackOwnMove(src, fromId, fromItem.name, toAmount, fromSlot, fromItem.info)
         end
     end
 end
@@ -254,8 +263,9 @@ function Inventory.TryMoveItem(src, fromId, toId, fromSlot, toSlot, fromItem, to
             end
         end
     else
-        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'moved item', isMove) then
-            Inventory.AddItemStrict(toId, fromItem.name, toAmount, toSlot, fromItem.info, 'moved item')
+        if Inventory.RemoveItem(fromId, fromItem.name, toAmount, fromSlot, 'moved item', isMove)
+            and not Inventory.AddItemStrict(toId, fromItem.name, toAmount, toSlot, fromItem.info, 'moved item') then
+            rollbackOwnMove(src, fromId, fromItem.name, toAmount, fromSlot, fromItem.info)
         end
     end
 end

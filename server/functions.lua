@@ -79,7 +79,16 @@ Inventory.GetIdentifier = function(inventoryId, src)
     end
 end
 
+-- Предмет оружия ушёл из инвентаря игрока: снимаем его с персонажа.
+-- С серийным номером клиент снимает именно этот экземпляр, в руках или в кобуре,
+-- даже если у игрока есть другое оружие той же модели.
 Inventory.CheckWeapon = function(source, item)
+    local serial = type(item) == 'table' and type(item.info) == 'table' and item.info.serie
+    if serial then
+        TriggerClientEvent('rsg-inventory:client:checkWeapon', source, item.name, tostring(serial))
+        return
+    end
+    -- Без номера можно узнать только оружие в руках.
     local currentWeapon = type(item) == 'table' and item.name or item
     local ped = GetPlayerPed(source)
     local weapon = GetSelectedPedWeapon(ped)

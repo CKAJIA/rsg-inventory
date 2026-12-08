@@ -448,6 +448,8 @@ Inventory.ClearInventory = function(source, filterItems)
             end
         end
     end
+    -- Прежние предметы нужны ниже, чтобы снять с персонажа убранное оружие.
+    local oldItems = player.PlayerData.items or {}
 	Inventory.BuildNameIndex(source, savedItemData)
     player.Functions.SetPlayerData('items', savedItemData)
 	-- Инвентарь заменён целиком: пересчитываем все правила.
@@ -459,10 +461,13 @@ Inventory.ClearInventory = function(source, filterItems)
     if not player.Offline then
         local logMessage = string.format('**%s (citizenid: %s | id: %s)** inventory cleared', GetPlayerName(source), player.PlayerData.citizenid, source)
         TriggerEvent('rsg-log:server:CreateLog', 'playerinventory', 'ClearInventory', 'red', logMessage)
-        local ped = GetPlayerPed(source)
-        local weapon = GetSelectedPedWeapon(ped)
-        if weapon ~= `WEAPON_UNARMED` then
-            RemoveWeaponFromPed(ped, weapon)
+        -- Снимаем каждое убранное оружие (в руках и в кобуре); оставленное фильтром не трогаем.
+        for slot, item in pairs(oldItems) do
+            local definition = item and item.name and RSGCore.Shared.Items[item.name:lower()]
+            local kept = savedItemData[slot] and savedItemData[slot].name == item.name
+            if definition and definition.type == 'weapon' and not kept then
+                Inventory.CheckWeapon(source, item)
+            end
         end
         if Player(source).state.inv_busy then TriggerClientEvent('rsg-inventory:client:updateInventory', source) end
     end
@@ -905,8 +910,11 @@ Inventory.RemoveItem = function(identifier, item, amount, slot, reason, isMove)
     elseif Inventories[identifier] then Inventories[identifier].items = inventory
     else Drops[identifier].items = inventory end
 
-    if RSGCore.Shared.Items[item:lower()]['type'] == 'weapon' and player and isMove then
-        TriggerClientEvent('rsg-core:client:RemoveWeaponFromTab', identifier, item)
+    if RSGCore.Shared.Items[item:lower()]['type'] == 'weapon' and player then
+        -- Списание оружия (трейд, изъятие, продажа, выброс) снимает этот экземпляр с персонажа.
+        -- isMove = false передаёт только перестановка в своём инвентаре: там оружие остаётся.
+        if isMove ~= false then Inventory.CheckWeapon(identifier, inventoryItem) end
+        if isMove then TriggerClientEvent('rsg-core:client:RemoveWeaponFromTab', identifier, item) end
     end
 
     if player then 

@@ -56,10 +56,8 @@ local function CreateItemDrop(coords, itemData, shouldRemoveFromInventory, sourc
         itemData = Inventory.CopyItemData(realItem)
         itemData.amount, itemData.fromSlot, itemData.slot = requestedAmount, fromSlot, 1
 
+        -- Оружие снимет с персонажа сам RemoveItem по серийному номеру.
         local isMove = realItem.type == 'weapon'
-        if isMove then
-            Inventory.CheckWeapon(source, itemData)
-        end
 
         if not Inventory.RemoveItem(source, realItem.name, itemData.amount, itemData.fromSlot, 'dropped item', isMove) then
             DeleteEntity(bag)

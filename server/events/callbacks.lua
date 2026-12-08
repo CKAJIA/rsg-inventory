@@ -40,7 +40,8 @@ lib.callback.register('rsg-inventory:server:giveItem', function(source, target, 
     Inventory.SetInventory(target, targetPlan)
     local isWeapon = definition.type == 'weapon'
     if isWeapon then
-        Inventory.CheckWeapon(source, item)
+        -- Передаём сам серверный предмет: по его номеру снимется именно отданное оружие.
+        Inventory.CheckWeapon(source, invItem)
         TriggerClientEvent('rsg-core:client:RemoveWeaponFromTab', source, item)
     end
     Inventory.NotifyItemChanged(source, item, {action = 'remove', amount = amount, slot = slot, reason = 'give item', info = info})

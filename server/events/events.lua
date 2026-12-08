@@ -129,6 +129,20 @@ end)
 -- Ограничиваем частые перемещения, разделение и обмен слотов.
 local setInventoryCooldowns = {}
 
+-- Окно двигает предмет сразу, не дожидаясь сервера. Если сервер перемещение не выполнил,
+-- окно должно вернуться к настоящему состоянию, иначе количества в нём расходятся с сервером.
+-- Свой инвентарь присылаем заново; чужой контейнер закрываем: при открытии он покажется верно.
+-- Флаг isOpen снимаем только у тайника, который открыт этим игроком, а не по присланному имени.
+local function resyncRejectedMove(src, fromInventory, toInventory)
+    if fromInventory == 'player' and toInventory == 'player' then
+        TriggerClientEvent('rsg-inventory:client:updateInventory', src)
+        return
+    end
+    local other = fromInventory ~= 'player' and fromInventory or toInventory
+    local stash = type(other) == 'string' and Inventories[other]
+    Inventory.CloseInventory(src, stash and stash.isOpen == src and other or nil)
+end
+
 --[[ 
     Server Event: Move or swap items between inventories
     Handles stacking, splitting, moving, and swapping items between inventories
@@ -140,7 +154,9 @@ RegisterNetEvent('rsg-inventory:server:SetInventoryData', function(fromInventory
     -- Задержка между перемещениями одного игрока — 100 мс.
     local src = source
     local now = GetGameTimer()
-    if setInventoryCooldowns[src] and now - setInventoryCooldowns[src] < 100 then return end
+    if setInventoryCooldowns[src] and now - setInventoryCooldowns[src] < 100 then
+        return resyncRejectedMove(src, fromInventory, toInventory)
+    end
     setInventoryCooldowns[src] = now
 
     if type(fromInventory) ~= 'string' or type(toInventory) ~= 'string' then return end
@@ -253,14 +269,16 @@ RegisterNetEvent('rsg-inventory:server:SetInventoryData', function(fromInventory
     local fromItem = Inventory.GetItem(fromInventory, src, fromSlot)
     local toItem = Inventory.GetItem(toInventory, src, toSlot)
 
-    if fromItem then
-        -- Нельзя переместить больше, чем есть в исходном слоте.
-        if not toItem and toAmount > fromItem.amount then return end
+    -- В окне предмет уже сдвинут, а на сервере его в этом слоте нет или меньше: возвращаем окно.
+    if not fromItem or (not toItem and toAmount > fromItem.amount) then
+        return resyncRejectedMove(src, fromInventory, toInventory)
+    end
 
-        -- При передаче оружия убираем его активное представление у игрока.
+    if fromItem then
+
+        -- Предмет уходит из инвентаря игрока: RemoveItem с isMove снимет оружие по номеру.
         if fromInventory == 'player' and toInventory ~= 'player' then
             isMove = true
-            Inventory.CheckWeapon(src, fromItem)
         end
 
         -- Объединяем только совместимые стаки: имя, unique и все значимые метаданные.
