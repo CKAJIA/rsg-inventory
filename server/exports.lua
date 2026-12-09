@@ -385,7 +385,7 @@ Inventory.CanAddItem = function(source, item, amount, info)
     if type(item) ~= 'string' then return false, 'item' end
     item, amount = item:lower(), Inventory.ValidAmount(amount, 1)
     local definition = RSGCore.Shared.Items[item]
-    if not definition or not amount then return false, 'item' end
+    if not definition or not amount or definition.type == 'folder' then return false, 'item' end
     local items, maxWeight, maxSlots, player = Inventory.GetContainerData(source)
     if not items then return false, 'inventory' end
     if player then Inventory.CheckPlayerItemsDecay(player); items = player.PlayerData.items end
@@ -757,8 +757,23 @@ Inventory.ForceDropItem = function(source, item, amount, info, reason)
     local dropItems = Inventory.PlanAddItem({}, config.DropSize.maxweight, config.DropSize.slots,
         item, amount, false, info)
     if not dropItems then return false end
-    local itemData = dropItems[1]
-    local networkId = Helpers.CreateItemDrop(coords, itemData, false, nil, dropItems)
+
+    -- Рядом уже лежит сумка с местом — кладём награду в неё, новую не создаём.
+    local networkId
+    local mergeId = Helpers.FindMergeDrop(coords)
+    local mergeDrop = mergeId and Drops[mergeId]
+    if mergeDrop then
+        local plan = Inventory.PlanAddItem(mergeDrop.items, mergeDrop.maxweight, mergeDrop.slots, item, amount, nil, info)
+        if plan then
+            mergeDrop.items, mergeDrop.createdTime = plan, os.time()
+            networkId = mergeDrop.entityId
+        end
+    end
+    if not networkId then
+        networkId = Helpers.CreateItemDrop(coords, dropItems[1], false, nil, dropItems)
+        -- Сервер создаёт объект на высоте центра персонажа: на землю его ставит сам игрок.
+        if networkId then TriggerClientEvent('rsg-inventory:client:placeDrop', source, networkId) end
+    end
 
     if not networkId then
         TriggerClientEvent('ox_lib:notify', source, {

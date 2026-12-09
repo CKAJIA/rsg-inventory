@@ -1,115 +1,106 @@
--- Сумки и их взаимодействия инициализируются только для вошедшего персонажа.
-InventorySession.OnStart(function(session)
-    Drops.ResetPlayerState()
-    Drops.GetDrops(session)
-end)
+-- Меню сумок на земле вешается один раз на модель сумки через rsg-target (AddTargetModel).
+-- action в этом API получает сам объект (entity), canInteract — (entity, distance, coords, name).
+-- Сервер ничего не рассылает: объект сумки сетевой, игра сама подгружает его рядом,
+-- а своя ли это сумка, клиент узнаёт по state bag `invDrop` (его ставит сервер).
+local config = require 'shared.config'
+local targetRegistered = false
 
--- Ожидание стриминга допустимо только в текущей сессии и отменяется удалением сумки.
-local pendingTargets = {}
-InventorySession.OnStop(function() pendingTargets = {} end)
+-- Меню доступно только у нашей сумки, которая лежит (не в руках) и только у вошедшего персонажа.
+local function canUseBag(entity)
+    return InventorySession.IsActive() and Drops.GetBagId(entity) ~= nil and not IsEntityAttached(entity)
+end
 
----Removes the target interaction from a dropped bag entity.
----@param dropId number Network ID of the entity that needs to have its ox_target removed
-RegisterNetEvent('rsg-inventory:client:removeDropTarget', function(dropId)
-    pendingTargets[dropId] = nil
-    -- Если объект не стримится, удалять локальную привязку не нужно; ожидание не создаём.
-    if not InventorySession.IsActive() or not NetworkDoesNetworkIdExist(dropId) then return end
-    local bag = NetworkGetEntityFromNetworkId(dropId)
-    if bag and bag ~= 0 and DoesEntityExist(bag) then exports.ox_target:removeLocalEntity(bag) end
-end)
-
----Adds ox_target interactions (open / pickup) to a dropped bag entity.
----@param dropId number Network ID of the bag entity
-RegisterNetEvent('rsg-inventory:client:setupDropTarget', function(dropId)
-    -- Рассылка мировых сумок приходит и на экран входа: до загрузки её пропускаем.
+local function openBag(entity)
     if not InventorySession.IsActive() then return end
-    local session, token = InventorySession.GetGeneration(), {}
-    pendingTargets[dropId] = token
-    local bag
-    while InventorySession.IsCurrent(session) and pendingTargets[dropId] == token do
-        if NetworkDoesNetworkIdExist(dropId) then
-            local entity = NetworkGetEntityFromNetworkId(dropId)
-            if entity and entity ~= 0 and DoesEntityExist(entity) then bag = entity; break end
-        end
-        Wait(250)
+    local dropId = Drops.GetBagId(entity)
+    if not dropId then return end
+    TriggerServerEvent('rsg-inventory:server:openDrop', dropId)
+    LocalPlayer.state.currentDrop = dropId
+end
+
+local function pickupBag(entity)
+    if not InventorySession.IsActive() then return end
+    local bag, dropId = entity, Drops.GetBagId(entity)
+    if not dropId then return end
+    local interactionSession = InventorySession.GetGeneration()
+
+    -- Prevent picking up while holding weapon or another drop
+    if GetPedCurrentHeldWeapon(PlayerPedId()) ~= `WEAPON_UNARMED` then
+        return lib.notify({
+            title       = locale('error.error'),
+            description = locale('error.error_gun_and_bag'),
+            type        = 'error',
+            duration    = 5500
+        })
     end
-    if pendingTargets[dropId] == token then pendingTargets[dropId] = nil end
-    if not bag or not InventorySession.IsCurrent(session) then return end
+    if LocalPlayer.state.holdingDrop then
+        return lib.notify({
+            title       = locale('error.error'),
+            description = locale('error.error_already_holding_bag'),
+            type        = 'error',
+            duration    = 5500
+        })
+    end
 
-    local newDropId = Helpers.CreateDropId(dropId)
+    -- Сервер отмечает, что сумку несём: её нельзя открыть, склеить или удалить очисткой.
+    if not lib.callback.await('rsg-inventory:server:holdDrop', false, dropId) then return end
+    if not InventorySession.IsCurrent(interactionSession) then
+        TriggerServerEvent('rsg-inventory:server:releaseDrop', dropId)
+        return
+    end
 
-    exports.ox_target:addLocalEntity(bag, {
-        {
-            -- Open bag interaction
-            name     = 'open_drop_' .. newDropId,
-            icon     = 'fas fa-box',
-            label    = locale('info.o_bag'),
-            distance = 2.5,
-            canInteract = function() return InventorySession.IsActive() end,
-            onSelect = function()
-                if not InventorySession.IsActive() then return end
-                TriggerServerEvent('rsg-inventory:server:openDrop', newDropId)
-                LocalPlayer.state.currentDrop = newDropId
-            end,
+    -- Play pickup animation
+    Citizen.InvokeNative(0x524B54361229154F, PlayerPedId(), GetHashKey("RANSACK_FALLBACK_PICKUP_CROUCH"), 0, 1, GetHashKey("RANSACK_PICKUP_H_0m0_FALLBACK_CROUCH"), -1.0, 0)
+
+    Wait(1000)
+    if not InventorySession.IsCurrent(interactionSession) or not DoesEntityExist(bag) then
+        TriggerServerEvent('rsg-inventory:server:releaseDrop', dropId)
+        return
+    end
+
+    -- Attach bag to player's bone
+    local boneIndex = GetEntityBoneIndexByName(PlayerPedId(), config.ItemDropObjectBone)
+    AttachEntityToEntity(
+        bag,
+        PlayerPedId(),
+        boneIndex,
+        config.ItemDropObjectOffset[1].x,
+        config.ItemDropObjectOffset[1].y,
+        config.ItemDropObjectOffset[1].z,
+        config.ItemDropObjectOffset[2].x,
+        config.ItemDropObjectOffset[2].y,
+        config.ItemDropObjectOffset[2].z,
+        true, true, false, true, 1, true
+    )
+
+    -- Set client state
+    LocalPlayer.state.dropBagObject = bag
+    LocalPlayer.state.holdingDrop   = true
+    LocalPlayer.state.heldDrop      = dropId
+end
+
+-- Сумки и их взаимодействия инициализируются только для вошедшего персонажа.
+InventorySession.OnStart(function()
+    Drops.ResetPlayerState()
+    if targetRegistered then return end
+    exports['rsg-target']:AddTargetModel(config.ItemDropObject, {
+        options = {
+            {
+                name        = 'rsg_inventory_open_drop',
+                icon        = 'fas fa-box',
+                label       = locale('info.o_bag'),
+                canInteract = canUseBag,
+                action      = openBag,
+            },
+            {
+                name        = 'rsg_inventory_pickup_drop',
+                icon        = 'fas fa-hand-pointer',
+                label       = locale('info.Pickup_bag'),
+                canInteract = canUseBag,
+                action      = pickupBag,
+            },
         },
-        {
-            -- Pickup bag interaction
-            name     = 'pickup_drop_' .. newDropId,
-            icon     = 'fas fa-hand-pointer',
-            label    = locale('info.Pickup_bag'),
-            distance = 2.5,
-            canInteract = function() return InventorySession.IsActive() end,
-            onSelect = function()
-                if not InventorySession.IsActive() then return end
-                local interactionSession = InventorySession.GetGeneration()
-                local weapon = GetPedCurrentHeldWeapon(PlayerPedId())
-
-                -- Prevent picking up while holding weapon or another drop
-                if weapon ~= `WEAPON_UNARMED` then
-                    return lib.notify({
-                        title       = locale('error.error'),
-                        description = locale('error.error_gun_and_bag'),
-                        type        = 'error',
-                        duration    = 5500
-                    })
-                end
-                if LocalPlayer.state.holdingDrop then
-                    return lib.notify({
-                        title       = locale('error.error'),
-                        description = locale('error.error_already_holding_bag'),
-                        type        = 'error',
-                        duration    = 5500
-                    })
-                end
-
-                -- Play pickup animation
-                Citizen.InvokeNative(0x524B54361229154F, PlayerPedId(), GetHashKey("RANSACK_FALLBACK_PICKUP_CROUCH"), 0, 1, GetHashKey("RANSACK_PICKUP_H_0m0_FALLBACK_CROUCH"), -1.0, 0)
-
-                Wait(1000)
-                if not InventorySession.IsCurrent(interactionSession) or not DoesEntityExist(bag) then return end
-
-                -- Attach bag to player's bone
-                local config    = require 'shared.config'
-                local boneIndex = GetEntityBoneIndexByName(PlayerPedId(), config.ItemDropObjectBone)
-
-                AttachEntityToEntity(
-                    bag,
-                    PlayerPedId(),
-                    boneIndex,
-                    config.ItemDropObjectOffset[1].x,
-                    config.ItemDropObjectOffset[1].y,
-                    config.ItemDropObjectOffset[1].z,
-                    config.ItemDropObjectOffset[2].x,
-                    config.ItemDropObjectOffset[2].y,
-                    config.ItemDropObjectOffset[2].z,
-                    true, true, false, true, 1, true
-                )
-
-                -- Set client state
-                LocalPlayer.state.dropBagObject = bag
-                LocalPlayer.state.holdingDrop   = true
-                LocalPlayer.state.heldDrop      = newDropId
-            end
-        }
+        distance = 2.5,
     })
+    targetRegistered = true
 end)

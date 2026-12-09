@@ -39,7 +39,7 @@ local config = require 'shared.config'
 CreateThread(function()
     while true do
         for k, v in pairs(Drops) do
-            if v and (v.createdTime + (config.CleanupDropTime * 60) < os.time()) and not Drops[k].isOpen then
+            if v and (v.createdTime + (config.CleanupDropTime * 60) < os.time()) and not Drops[k].isOpen and not Drops[k].heldBy then
                 local entity = NetworkGetEntityFromNetworkId(v.entityId)
                 if DoesEntityExist(entity) then DeleteEntity(entity) end
                 Drops[k] = nil

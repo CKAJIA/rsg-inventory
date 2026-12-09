@@ -46,6 +46,8 @@ return {
     -- Cleanup settings for dropped items
     CleanupDropTime = 15,     -- Time in minutes before item is cleaned up
     CleanupDropInterval = 1,  -- Interval in minutes to check for cleanup
+    -- Выброс рядом с уже лежащей сумкой кладёт предмет в неё, а не создаёт новую (метры, 0 — не склеивать).
+    DropMergeDistance = 1.5,
 
     -- Object model and bone used for dropped item visuals
     ItemDropObject = `p_bag01x`,                  -- Object to represent dropped item
@@ -98,32 +100,8 @@ return {
 	categories = {
 		--порядок в котором категории показываются
 		order = { "all", "clothes", "weapons", "provision", "remedies", "ingridient", "herbs", "animals", "material", "kit", "valuable", "documents", "collections", "horse", "misc", "sell" },
-		--какие предметы к какой категории относятся исходя из type = 'item'
-		--например type = 'provision' - вставит все предметы с этим type в категорию provision
-		--все доступные категории приписаны выше.
-		map = {
-			weapon = "weapons",
-			equipment = "weapons",
-			weapon_thrown = "weapons",
-			ammo = "weapons",
-			provision = "provision",
-			pears = "provision",
-			bread = "provision",
-			water = "provision",
-			hat = "clothes",
-			jacket = "clothes",
-			boots = "clothes",
-			clothes = "clothes",
-			butcher_item_sb = "material",
-			bt_item = "material",
-			butcher_item = "material",
-			fisher_item = "ingridient",
-			traper_item = "ingridient",
-			herbs = "ingridient",
-			med = "remedies",
-			bandage = "remedies",
-			
-			default = "misc",
-		}
+		-- Категория предмета берётся из поля category в rsg-core/shared/items.lua (одна на предмет).
+		-- Предмет без category показывается в «Прочем» (misc).
+		-- Папки: предмет с type = 'folder' и своей category; содержимое указывает folder = 'имя_папки'.
 	},
 }

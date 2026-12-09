@@ -85,10 +85,19 @@
 								:data-slot="slot"
 								:class="{ 'dark': isShopInventory && getItemInSlot(slot, 'player') && getItemInSlot(slot, 'player').buyPrice,
 										'invalid-slot-highlight': errorSlot === slot }"
-								v-tooltip.right-end="{content: generateTooltipContent(getItemInSlot(slot, 'player')), html: true}"
-								@dblclick="getItemInSlot(slot, 'player') && useItem(getItemInSlot(slot, 'player'))"
+								v-tooltip.right-end="{content: generateTooltipContent(isFolderKey(slot) ? folderSelection(slot) : getItemInSlot(slot, 'player')), html: true}"
+								@dblclick="onPlayerSlotDblClick(slot)"
 								@mousedown="event => handleMouseDown(event, slot, 'player')"
 							>
+								<!-- Плитка папки: не слот, а каталог предметов; число — сколько предметов в папке -->
+								<template v-if="isFolderKey(slot)">
+									<div class="item-slot-img">
+										<img :src="'images/' + folderInfo(slot).image" alt="" />
+									</div>
+									<div class="item-slot-amount">
+										<p>{{ folderCount(slot) > 99 ? '99+' : folderCount(slot) }}</p>
+									</div>
+								</template>
 								<div class="item-slot-key" v-if="slot && getItemInSlot(slot, 'player') && slot <= 5 && !isShopInventory">
 									<p>{{ slot }}</p>
 								</div>
@@ -634,7 +643,8 @@
 							<i class="fa-solid fa-reply-all" style="color: #ffffffab; width: 18px;"></i>&nbsp;{{ t.all }}
                     </ul>
                 </li>
-                <li @mouseover="showSubmenu = true" @mouseleave="showSubmenu = false">
+                <!-- В открытой папке делить нельзя: новый стак лёг бы в основной инвентарь -->
+                <li v-if="!openFolder" @mouseover="showSubmenu = true" @mouseleave="showSubmenu = false">
 					<i class="fa-solid fa-clone" style="color: #ffffffab; width: 18px;" ></i>&nbsp;{{ t.split }}
                     <ul v-if="showSubmenu" class="submenu split">
 						<li @click="splitAndPlaceItem(contextMenuItem, 'player', 1)">

@@ -7,6 +7,8 @@ function Drops.ResetPlayerState()
     if LocalPlayer.state.holdingDrop then
         -- Forces a skin reload so the bag gets detached if still attached
         ExecuteCommand('loadskin')
+        -- Сервер снимает отметку «несут» и берёт положение у самого объекта.
+        if LocalPlayer.state.heldDrop then TriggerServerEvent('rsg-inventory:server:releaseDrop', LocalPlayer.state.heldDrop) end
     end
 
     LocalPlayer.state.holdingDrop   = nil
@@ -14,31 +16,9 @@ function Drops.ResetPlayerState()
     LocalPlayer.state.heldDrop      = nil
 end
 
----Fetches all current world drops from the server and adds a target interaction
----(`ox_target`) for each entity that still exists.
-function Drops.GetDrops(session)
-    if not InventorySession.IsActive() then return end
-    session = session or InventorySession.GetGeneration()
-    local drops = lib.callback.await('rsg-inventory:server:GetCurrentDrops', false)
-    if not drops or not InventorySession.IsCurrent(session) then return end
-
-    for k, v in pairs(drops) do
-        local bag = NetworkGetEntityFromNetworkId(v.entityId)
-        if DoesEntityExist(bag) then
-            exports.ox_target:addLocalEntity(bag, {
-                {
-                    name     = 'open_drop_' .. k,
-                    icon     = 'fas fa-backpack',
-                    label    = locale('info.o_bag'),
-                    distance = 2.5,
-                    canInteract = function() return InventorySession.IsActive() end,
-                    onSelect = function()
-                        if not InventorySession.IsActive() then return end
-                        TriggerServerEvent('rsg-inventory:server:openDrop', k)
-                        LocalPlayer.state.currentDrop = k
-                    end
-                }
-            })
-        end
-    end
+-- Id сумки из state bag объекта; nil — это обычный проп той же модели.
+function Drops.GetBagId(entity)
+    if not entity or entity == 0 or not DoesEntityExist(entity) then return nil end
+    local id = Entity(entity).state.invDrop
+    return type(id) == 'string' and id or nil
 end

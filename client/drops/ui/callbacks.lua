@@ -33,6 +33,24 @@ local function placeConfirmedDrop(dropId, session)
     FreezeEntityPosition(bag, true)
 end
 
+-- Сумка, созданная сервером (перевес или нет слотов), появляется на высоте центра персонажа.
+-- Игрок, рядом с которым она создана, ставит её на землю. Ожидание ограничено 5 с.
+RegisterNetEvent('rsg-inventory:client:placeDrop', function(dropId)
+    if not InventorySession.IsActive() then return end
+    local session = InventorySession.GetGeneration()
+    local timeout = 100
+    while not NetworkDoesNetworkIdExist(dropId) and timeout > 0 do
+        Wait(50)
+        if not InventorySession.IsCurrent(session) then return end
+        timeout -= 1
+    end
+    if not NetworkDoesNetworkIdExist(dropId) then return end
+    local bag = NetworkGetEntityFromNetworkId(dropId)
+    if not bag or bag == 0 or not DoesEntityExist(bag) then return end
+    PlaceObjectOnGroundProperly(bag)
+    FreezeEntityPosition(bag, true)
+end)
+
 -- Сервер единолично списывает предмет и регистрирует содержимое сумки.
 -- После успешного ответа подтверждаем NUI ровно один раз, до косметических действий.
 RegisterNUICallback('DropItem', function(data, cb)
@@ -42,13 +60,20 @@ RegisterNUICallback('DropItem', function(data, cb)
         cb(false)
         return
     end
-    local dropId = lib.callback.await('rsg-inventory:server:createDrop', false, data)
+    local dropId, merged = lib.callback.await('rsg-inventory:server:createDrop', false, data)
     if not dropId then
         cb(false)
         return
     end
 
     cb(Helpers.CreateDropId(dropId))
+    -- Предмет положен в уже лежащую сумку: её не двигаем, а открываем целиком,
+    -- чтобы окно показало всё содержимое, а не только выброшенный предмет.
+    if merged then
+        TriggerServerEvent('rsg-inventory:server:openDrop', Helpers.CreateDropId(dropId))
+        LocalPlayer.state.currentDrop = Helpers.CreateDropId(dropId)
+        return
+    end
     CreateThread(function()
         -- Предмет уже находится в Drops: сбой оформления нельзя сообщать как отказ выдачи.
         local ok, errorMessage = pcall(placeConfirmedDrop, dropId, session)

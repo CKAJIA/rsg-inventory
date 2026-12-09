@@ -16,16 +16,22 @@ InventorySession.OnStart(function()
     local models = config.VendingObjects
     if not models or #models == 0 then return end -- exit if no vending models defined
 
-    exports.ox_target:addModel(models, {
-        label = locale('info.vending'),             -- label displayed in the target menu
-        icon = 'fa-solid fa-cash-register',         -- icon for the interaction
-        distance = 2.5,                             -- maximum distance to interact
-        canInteract = function() return InventorySession.IsActive() end,
-        onSelect = function(data)                   -- function triggered when player selects the vending machine
-            if not InventorySession.IsActive() then return end
-            data.coords = GetEntityCoords(data.entity) -- get the coords of the vending machine entity
-            TriggerServerEvent('rsg-inventory:server:openVending', data) -- request the vending inventory from server
-        end,
+    -- rsg-target (AddTargetModel): action получает сам объект автомата.
+    exports['rsg-target']:AddTargetModel(models, {
+        options = {
+            {
+                name = 'rsg_inventory_vending',
+                label = locale('info.vending'),             -- label displayed in the target menu
+                icon = 'fa-solid fa-cash-register',         -- icon for the interaction
+                canInteract = function() return InventorySession.IsActive() end,
+                action = function(entity)                   -- player selected the vending machine
+                    if not InventorySession.IsActive() then return end
+                    -- Сервер строит id магазина по координатам автомата.
+                    TriggerServerEvent('rsg-inventory:server:openVending', { coords = GetEntityCoords(entity) })
+                end,
+            },
+        },
+        distance = 2.5,                                     -- maximum distance to interact
     })
     vendingRegistered = true
 end)

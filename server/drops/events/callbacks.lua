@@ -1,8 +1,6 @@
 local RSGCore = exports['rsg-core']:GetCoreObject()
--- Возвращает клиенту актуальные сумки в мире.
-lib.callback.register('rsg-inventory:server:GetCurrentDrops', function(source)
-    return Drops -- Все активные сумки.
-end)
+-- Сумки не рассылаются клиентам: объект сумки сетевой, а меню вешается на модель (rsg-target).
+-- Сервер только отмечает объект state bag `invDrop` = id сумки, по нему клиент узнаёт свою сумку.
 
 -- Общее создание сумок для ручного выброса и выдачи наград.
 -- Создаёт объект и проверяет сетевой ID до списания ручного выброса.
@@ -77,6 +75,8 @@ local function CreateItemDrop(coords, itemData, shouldRemoveFromInventory, sourc
 
     -- Регистрируем содержимое сумки в серверной таблице Drops.
     if not Drops[newDropId] then
+        -- Метка объекта для меню у клиентов: без неё модель сумки ничем не отличается от пропа.
+        Entity(bag).state:set('invDrop', newDropId, true)
         Drops[newDropId] = {
             name = newDropId,
             label = 'Drop',
@@ -89,8 +89,6 @@ local function CreateItemDrop(coords, itemData, shouldRemoveFromInventory, sourc
             isOpen = false
         }
 
-        -- Создаём взаимодействие с сумкой у клиентов.
-        TriggerClientEvent('rsg-inventory:client:setupDropTarget', -1, networkId)
     else
         -- Дополнение уже зарегистрированной сумки.
         table.insert(Drops[newDropId].items, itemData)
@@ -100,6 +98,44 @@ local function CreateItemDrop(coords, itemData, shouldRemoveFromInventory, sourc
 end
 
 Helpers.CreateItemDrop = CreateItemDrop
+
+-- Ближайшая сумка в радиусе склейки: не открыта, никто её не несёт, объект существует.
+-- Расстояние считается по настоящему положению объекта, а не по записанным координатам.
+local function findMergeDrop(coords)
+    local config = require 'shared.config'
+    local radius = tonumber(config.DropMergeDistance) or 0
+    if radius <= 0 then return nil end
+    local best, bestDist
+    for dropId, drop in pairs(Drops) do
+        if not drop.isOpen and not drop.heldBy then
+            local entity = NetworkGetEntityFromNetworkId(drop.entityId)
+            if entity and entity ~= 0 and DoesEntityExist(entity) then
+                local dist = #(GetEntityCoords(entity) - coords)
+                if dist <= radius and (not bestDist or dist < bestDist) then best, bestDist = dropId, dist end
+            end
+        end
+    end
+    return best
+end
+
+Helpers.FindMergeDrop = findMergeDrop
+
+-- Кладёт выброшенный предмет в уже лежащую сумку. Сначала план добавления в сумку,
+-- затем списание у игрока; при нехватке места ничего не меняется и возвращается nil.
+local function mergeIntoDrop(dropId, source, itemData)
+    local drop = Drops[dropId]
+    if not drop or type(itemData) ~= 'table' or type(itemData.name) ~= 'string' then return nil end
+    local amount, fromSlot = Inventory.ValidAmount(itemData.amount), Inventory.ValidAmount(itemData.fromSlot)
+    if not amount or not fromSlot then return nil end
+    local realItem = Inventory.GetItemBySlot(source, fromSlot)
+    if not realItem or realItem.name:lower() ~= itemData.name:lower() or realItem.amount < amount then return nil end
+    local plan = Inventory.PlanAddItem(drop.items, drop.maxweight, drop.slots, realItem.name, amount, nil, realItem.info)
+    if not plan then return nil end
+    if not Inventory.RemoveItem(source, realItem.name, amount, fromSlot, 'dropped item', realItem.type == 'weapon') then return nil end
+    drop.items = plan
+    drop.createdTime = os.time() -- Пополненная сумка живёт заново, как новая.
+    return drop.entityId
+end
 
 -- Ограничение частоты ручного создания сумок.
 local dropCooldowns = {}
@@ -116,6 +152,13 @@ lib.callback.register('rsg-inventory:server:createDrop', function(source, item)
 
     local playerPed = GetPlayerPed(source)
     local playerCoords = GetEntityCoords(playerPed)
+
+    -- Рядом лежит сумка — кладём в неё; второй ответ сообщает клиенту, что новой сумки нет.
+    local mergeId = findMergeDrop(playerCoords)
+    if mergeId then
+        local networkId = mergeIntoDrop(mergeId, source, item)
+        if networkId then return networkId, true end
+    end
 
     -- Используем общий путь создания и проверки сумки.
     return CreateItemDrop(playerCoords, item, true, source)

@@ -40,6 +40,8 @@ function Inventory.PlanAddItem(items, maxWeight, maxSlots, name, amount, slot, i
     name, amount = name:lower(), Inventory.ValidAmount(amount, 1)
     local definition = RSGCore.Shared.Items[name]
     if not definition or not amount then return nil, 'invalid_amount' end
+    -- Папка — только раздел в окне инвентаря, предметом она не выдаётся.
+    if definition.type == 'folder' then return nil, 'invalid_item' end
     if slot then
         slot = Inventory.ValidAmount(slot)
         if not slot or slot > maxSlots then return nil, 'invalid_slot' end

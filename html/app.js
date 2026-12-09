@@ -78,6 +78,12 @@ function applyDecay(info, minutes, now, rate) {
     return {...info, quality, lastUpdate, decayRate: rate, decayCarry: carry};
 }
 
+// Категории и папки предметов из rsg-core items.lua. Приходят один раз при первом открытии
+// и хранятся вне состояния Vue, потому что закрытие окна сбрасывает состояние целиком.
+// categories: имя → категория; folderOf: имя → папка; folders: папка → { label, image, category }.
+const ITEM_META = { categories: {}, folderOf: {}, folders: {} };
+const FOLDER_KEY = "folder:";
+
 const InventoryContainer = Vue.createApp({
     data() {
         return this.getInitialState();		
@@ -270,11 +276,14 @@ const InventoryContainer = Vue.createApp({
 				// дополнительная категория "sell"
 				if (item.buyPrice) cats.add("sell");
 			}
-		
+
+			// Категории, где лежат папки с содержимым (папка может быть в другой категории).
+			for (const folder in this.playerFolders) cats.add(ITEM_META.folders[folder].category);
+
 			// превращаем в массив
 			const found = Array.from(cats);
-		
-			// возвращаем только те категории, которые есть в CATEGORY_ORDER, 
+
+			// возвращаем только те категории, которые есть в CATEGORY_ORDER,
 			// и в правильном порядке
 			//return CATEGORY_ORDER.filter(cat => found.includes(cat) || cat === "all");
 			return (this.categoryOrder || []).filter(cat => found.includes(cat) || cat === "all");
@@ -306,38 +315,53 @@ const InventoryContainer = Vue.createApp({
 			return (this.categoryOrder || []).filter(cat => found.includes(cat) || cat === "all");
 		},
 		
+		// Папки с содержимым у игрока: папка → { count: сумма количеств, slots: настоящие слоты }.
+		// Папка без единого предмета сюда не попадает и нигде не показывается.
+		playerFolders() {
+			const folders = {};
+			for (const [slot, item] of Object.entries(this.playerInventory)) {
+				const folder = this.folderOfItem(item);
+				if (!folder) continue;
+				const entry = folders[folder] || (folders[folder] = { count: 0, slots: [] });
+				entry.count += Number(item.amount) || 0;
+				entry.slots.push(Number(slot));
+			}
+			for (const folder in folders) folders[folder].slots.sort((a, b) => a - b);
+			return folders;
+		},
+
 		filteredPlayerSlots() {
-		// all — как раньше: все слоты
+			// Открытая папка: только её предметы в их настоящих слотах.
+			if (this.openFolder) {
+				return this.padSlots((this.playerFolders[this.openFolder]?.slots || []).slice());
+			}
+		// all — как раньше: все слоты (папки здесь не показываются)
 			if (this.currentPlayerCategory === "all") {
 				return Array.from({ length: this.totalSlots }, (_, i) => i + 1);
 			}
-		
+
 			const result = [];
+			const category = this.currentPlayerCategory;
+			// Сначала папки этой категории, затем предметы категории вне её папок.
+			if (category !== "sell") {
+				Object.keys(this.playerFolders)
+					.filter(folder => ITEM_META.folders[folder].category === category)
+					.sort((a, b) => String(ITEM_META.folders[a].label).localeCompare(String(ITEM_META.folders[b].label)))
+					.forEach(folder => result.push(FOLDER_KEY + folder));
+			}
 			for (let slot = 1; slot <= this.totalSlots; slot++) {
 				const item = this.getItemInSlot(slot, "player");
 				if (!item) continue;
-			
-				if (this.currentPlayerCategory === "sell") {
+
+				if (category === "sell") {
 				if (item.buyPrice) result.push(slot);
-				} else {
-					if (this.getMainCategory(item) === this.currentPlayerCategory) result.push(slot);
+				} else if (this.getMainCategory(item) === category) {
+					// Предмет из папки этой же категории виден только внутри папки.
+					const folder = this.folderOfItem(item);
+					if (!folder || ITEM_META.folders[folder].category !== category) result.push(slot);
 				}
 			}
-		
-			// добиваем пустыми слотами: <25 -> до 25, >=25 -> до конца строки
-			const minSlots = 25;
-			const perRow = 5;
-			if (result.length < minSlots) {
-				while (result.length < minSlots) result.push(null);
-			} else {
-				const remainder = result.length % perRow;
-				if (remainder > 0) {
-					const toAdd = perRow - remainder;
-					for (let i = 0; i < toAdd; i++) result.push(null);
-				}
-			}
-		
-			return result;
+			return this.padSlots(result);
 		},
 		
 		// слоты "другого" инвентаря, где предмет подходит под выбранную категорию
@@ -495,6 +519,7 @@ const InventoryContainer = Vue.createApp({
 		
 		
 		currentPlayerCategoryTitle() {
+			if (this.openFolder) return ITEM_META.folders[this.openFolder]?.label || this.openFolder;
 			return this.categoryTitle(this.currentPlayerCategory);
 		},
 		currentOtherCategoryTitle() {
@@ -548,6 +573,10 @@ const InventoryContainer = Vue.createApp({
 			this.currentPlayerCategory = cats[0] || "all";
 			}
 		},
+		// Последний предмет папки ушёл — выходим из неё в обычный вид.
+		playerFolders(folders) {
+			if (this.openFolder && !folders[this.openFolder]) this.closePlayerFolder();
+		},
 		availableOtherCategories(cats) {
 			if (!cats.includes(this.currentOtherCategory)) {
 			this.currentOtherCategory = cats[0] || "all";
@@ -577,6 +606,15 @@ const InventoryContainer = Vue.createApp({
 		
     },
     methods: {
+        // Категории и папки приходят только при первом открытии; потом data.itemMeta нет.
+        applyItemMeta(data) {
+            if (data && data.itemMeta) {
+                ITEM_META.categories = data.itemMeta.categories || {};
+                ITEM_META.folderOf = data.itemMeta.folderOf || {};
+                ITEM_META.folders = data.itemMeta.folders || {};
+            }
+        },
+
         startDecayClock(data) {
             this.decayRules = data.decayRules || {};
             this._decayStart = performance.now() / 1000 - (data.serverTime ?? Math.floor(Date.now() / 1000));
@@ -672,8 +710,8 @@ const InventoryContainer = Vue.createApp({
                 mouseDownY: 0,
 				
 				categoryOrder: ["all", "clothes", "weapons", "provision", "remedies", "ingridient", "herbs", "animals", "material", "kit", "valuable", "documents", "collections", "horse", "misc", "sell"],
-				categoryMap: { default: "misc" },
-				
+				openFolder: null, // открытая папка игрока (имя) или null
+
 				nuiToken: null,
 				
                 // -------- Trade state --------
@@ -806,6 +844,7 @@ const InventoryContainer = Vue.createApp({
         },
         openInventory(data) {
             this.startDecayClock(data);
+            this.applyItemMeta(data);
             if (this.showHotbar) {
                 this.wasHotbarEnabled = true;
                 this.toggleHotbar(false);
@@ -824,7 +863,6 @@ const InventoryContainer = Vue.createApp({
 			
 			if (data.categories) {
 				this.categoryOrder = data.categories.order || this.categoryOrder
-				this.categoryMap = data.categories.map || this.categoryMap
 			}
 			
 			
@@ -1036,7 +1074,12 @@ const InventoryContainer = Vue.createApp({
 			}
 		
 			// 3) УМНЫЙ СБРОС (Вставка функции clearInventorySelection)
-			if (this.selectedPlayerItemInfo) {
+			// Выбрана папка: обновляем её количество либо снимаем выбор, если папка опустела.
+			if (this.selectedPlayerItemInfo && this.selectedPlayerItemInfo.isFolder) {
+				const folder = this.selectedPlayerItemInfo.name;
+				if (this.playerFolders[folder]) this.selectedPlayerItemInfo = this.folderSelection(folder);
+				else this.clearInventorySelection(this.playerInventory);
+			} else if (this.selectedPlayerItemInfo) {
 				const slot = this.selectedPlayerItemInfo.slot;
 				const newItem = this.playerInventory[slot];
 				
@@ -1153,7 +1196,19 @@ const InventoryContainer = Vue.createApp({
         handleMouseDown(event, slot, inventory) {
             if (event.button === 1) return; // skip middle mouse
             event.preventDefault();
+            // Плитку папки нельзя тащить и у неё нет меню: её можно выбрать (имя и описание)
+            // левой кнопкой, а открывается она двойным кликом.
+            if (inventory === "player" && this.isFolderKey(slot)) {
+                if (event.button === 0) this.selectSlot(event, this.folderSelection(slot.slice(FOLDER_KEY.length)), inventory);
+                return;
+            }
             const itemInSlot = this.getItemInSlot(slot, inventory);
+            // В открытой папке всё как обычно (меню, перенос во второй инвентарь, выброс за окно),
+            // кроме деления: Shift+клик в папке не делит стак. Внутри папки переставить нельзя.
+            if (inventory === "player" && this.openFolder && event.shiftKey && event.button === 0) {
+                if (itemInSlot) this.selectSlot(event, itemInSlot, inventory);
+                return;
+            }
             if (event.button === 0 && itemInSlot) { // 👈 при клике показываем инфо
 				this.selectSlot(event, itemInSlot, inventory); // ✅ выделяем слот
 				//запрещаем делить предметы в магазинах
@@ -1350,7 +1405,13 @@ const InventoryContainer = Vue.createApp({
             }
 			//перенос в 1 инвентарь или покупка
             const targetPlayerItemSlotElement = event.target.closest(".player-inventory .item-slot");
-            if (targetPlayerItemSlotElement) {
+            // Открытая папка: предмет из другой панели кладём сами — в подходящий стак или свободный слот.
+            // Слоты папки — это слоты основного инвентаря, поэтому место под курсором не используем.
+            if (this.openFolder && this.dragStartInventoryType !== "player" && event.target.closest(".player-inventory .item-grid")) {
+                const autoSlot = this.folderDropSlot(this.currentlyDraggingItem);
+                if (autoSlot) this.handleDropOnPlayerSlot(autoSlot, true);
+                else this.inventoryError(this.currentlyDraggingSlot);
+            } else if (targetPlayerItemSlotElement) {
                 const targetSlot = Number(targetPlayerItemSlotElement.dataset.slot);
                 if (targetSlot && !(targetSlot === this.currentlyDraggingSlot && this.dragStartInventoryType === "player")) {
                     this.handleDropOnPlayerSlot(targetSlot);
@@ -1390,7 +1451,10 @@ const InventoryContainer = Vue.createApp({
             }
             this.clearDragData();
         },
-        handleDropOnPlayerSlot(targetSlot) {
+        handleDropOnPlayerSlot(targetSlot, folderDrop = false) {
+			// В открытой папке слоты показывают предметы основного инвентаря: переставлять их здесь нельзя.
+			// Перенос из другой панели приходит сюда с уже выбранным слотом (folderDrop).
+			if (this.openFolder && !folderDrop) return;
 			//перенос из трейда в инвентарь
 			if (this.dragStartInventoryType === "trade-my") {
 				this.handleDropFromTradeToPlayer(targetSlot);
@@ -2141,6 +2205,17 @@ const InventoryContainer = Vue.createApp({
                 }
             }
         },
+        // Слот для предмета, брошенного в открытую папку: стак с тем же именем и info, иначе первый свободный.
+        folderDropSlot(item) {
+            if (!item) return null;
+            if (!item.unique) {
+                const info = JSON.stringify(item.info || {});
+                for (const [slot, owned] of Object.entries(this.playerInventory)) {
+                    if (owned && owned.name === item.name && JSON.stringify(owned.info || {}) === info) return Number(slot);
+                }
+            }
+            return this.findNextAvailableSlot(this.playerInventory);
+        },
         findNextAvailableSlot(inventory) {
             for (let slot = 1; slot <= this.totalSlots; slot++) {
                 if (!inventory[slot]) {
@@ -2474,7 +2549,8 @@ const InventoryContainer = Vue.createApp({
 				content += `<div class="tooltip-info-price"><span class="tooltip-info-price-key">${this.t.sell_price}:</span><span class="tooltip-info-byprice"> ${(item.buyPrice).toFixed(2)}</span><span class="tooltip-info-price-dollar"> ${" $"}</span></div>`;
 			}
 			
-            content += `<div class="tooltip-weight"><i class="fas fa-weight-hanging"></i> ${item.weight != null ? (item.weight / 1000).toFixed(1) : "N/A"}kg</div>`;
+            // У папки нет своего веса: строку веса не показываем.
+            if (!item.isFolder) content += `<div class="tooltip-weight"><i class="fas fa-weight-hanging"></i> ${item.weight != null ? (item.weight / 1000).toFixed(1) : "N/A"}kg</div>`;
             content += `</div>`;
         
             return content;
@@ -2626,6 +2702,7 @@ const InventoryContainer = Vue.createApp({
         // -------- Trade Methods --------
         openTrade(data) {
             this.startDecayClock(data);
+            this.applyItemMeta(data);
             this.isInventoryOpen = true;
             this.maxWeight = data.maxweight || 0;
             this.totalSlots = data.slots || 0;
@@ -3042,13 +3119,73 @@ const InventoryContainer = Vue.createApp({
 			return CATEGORY_MAP[item.type] || CATEGORY_MAP.default;
 		},
 **/		
+		// Добивает список пустыми слотами: <25 -> до 25, >=25 -> до конца строки.
+		padSlots(result) {
+			const minSlots = 25;
+			const perRow = 5;
+			if (result.length < minSlots) {
+				while (result.length < minSlots) result.push(null);
+			} else {
+				const remainder = result.length % perRow;
+				if (remainder > 0) {
+					for (let i = 0; i < perRow - remainder; i++) result.push(null);
+				}
+			}
+			return result;
+		},
+
+		// Категория из поля category предмета; без неё — «Прочее». "sell" сюда не попадает.
 		getMainCategory(item) {
-			// возвращаем основную категорию по типу (не помещаем сюда "sell")
-			const map = this.categoryMap || {};
-			const def = map.default || "misc";
-			
-			if (!item || !item.type) return def;
-			return map[item.type] || def;
+			return (item && ITEM_META.categories[item.name]) || "misc";
+		},
+
+		// Папка предмета, если она описана в items.lua (type = 'folder').
+		folderOfItem(item) {
+			const folder = item && ITEM_META.folderOf[item.name];
+			return folder && ITEM_META.folders[folder] ? folder : null;
+		},
+
+		// Плитка папки в сетке — строка "folder:<имя>" вместо номера слота.
+		isFolderKey(slot) {
+			return typeof slot === "string" && slot.startsWith(FOLDER_KEY);
+		},
+		folderInfo(slot) {
+			return ITEM_META.folders[slot.slice(FOLDER_KEY.length)] || {};
+		},
+		// Данные папки для панели описания: имя, описание и общее количество внутри.
+		// Принимает имя папки или ключ плитки "folder:<имя>".
+		folderSelection(folder) {
+			if (this.isFolderKey(folder)) folder = folder.slice(FOLDER_KEY.length);
+			const meta = ITEM_META.folders[folder] || {};
+			return { name: folder, isFolder: true, label: meta.label || folder, description: meta.description || "",
+				image: meta.image, amount: this.playerFolders[folder]?.count || 0, info: {} };
+		},
+		folderCount(slot) {
+			return this.playerFolders[slot.slice(FOLDER_KEY.length)]?.count || 0;
+		},
+
+		// Папка открывается на месте сетки игрока; вторая панель не меняется.
+		openPlayerFolder(folder) {
+			if (!this.playerFolders[folder]) return;
+			this.openFolder = folder;
+			this.clearInventorySelection(this.playerInventory);
+			this.postData('playSound', { soundSet: 'HUD_PLAYER_MENU', soundName: 'BUMPER_LEFT' });
+		},
+		closePlayerFolder() {
+			if (!this.openFolder) return;
+			this.openFolder = null;
+			this.showContextMenu = false;
+			this.clearInventorySelection(this.playerInventory);
+		},
+
+		// Двойной клик: плитка папки открывает папку, предмет используется как раньше.
+		onPlayerSlotDblClick(slot) {
+			if (this.isFolderKey(slot)) {
+				this.openPlayerFolder(slot.slice(FOLDER_KEY.length));
+				return;
+			}
+			const item = this.getItemInSlot(slot, "player");
+			if (item) this.useItem(item);
 		},
 		
 		// красивое имя для центра
@@ -3059,6 +3196,7 @@ const InventoryContainer = Vue.createApp({
 		// прямой выбор категории по клику
 		setPlayerCategory(cat) {
 			if (this.availablePlayerCategories.includes(cat)) {
+				this.closePlayerFolder();
 				this.currentPlayerCategory = cat;
 				// 🔹 Сбрасываем выделение и инфо при смене категории
 				this.clearInventorySelection(this.playerInventory);
@@ -3106,6 +3244,7 @@ const InventoryContainer = Vue.createApp({
 		cyclePlayerCategory(direction) {
 			const cats = this.availablePlayerCategories;
 			if (!cats.length) return;
+			this.closePlayerFolder();
 			const idx = Math.max(0, cats.indexOf(this.currentPlayerCategory));
 			const next = (idx + direction + cats.length) % cats.length;
 			this.currentPlayerCategory = cats[next];
@@ -3217,6 +3356,11 @@ const InventoryContainer = Vue.createApp({
 			}
 			
             if (!this.showAmountPrompt && !this.isTradeActive) { //если не показано окно ввода количества и не трейд
+				// Esc в открытой папке возвращает к обычному инвентарю, а не закрывает его.
+				if (code === "Escape" && this.openFolder) {
+					this.closePlayerFolder();
+					return;
+				}
 				if (code === "Escape" || code === "Tab" || code === this.additionalCloseKey) {
 					if (this.isInventoryOpen) {
 						this.closeInventory();

@@ -35,11 +35,8 @@ RegisterNetEvent('rsg-inventory:server:closeInventory', function(inventory)
     -- Закрываем сумку в игровом мире.
     if Drops[inventory] then
         Drops[inventory].isOpen = false
-        if next(Drops[inventory].items) == nil and not Drops[inventory].isOpen then 
-            TriggerClientEvent('rsg-inventory:client:removeDropTarget', -1, Drops[inventory].entityId)
-            Wait(500)
-            -- После ожидания снова проверяем состояние: сумку мог открыть другой игрок.
-            if not Drops[inventory] or Drops[inventory].isOpen then return end
+        -- Пустая сумка удаляется вместе с объектом; меню у клиентов пропадает само.
+        if next(Drops[inventory].items) == nil then
             local entity = NetworkGetEntityFromNetworkId(Drops[inventory].entityId)
             if DoesEntityExist(entity) then DeleteEntity(entity) end
             Drops[inventory] = nil

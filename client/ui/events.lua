@@ -11,6 +11,25 @@ function BuildInventoryDecayRules()
     return rules
 end
 
+-- Категории и папки предметов из rsg-core/shared/items.lua для окна.
+-- Определения не меняются во время игры, поэтому окно получает их один раз:
+-- при первом открытии; перезапуск ресурса сбрасывает и окно, и этот флаг.
+local itemMetaSent = false
+function BuildInventoryItemMeta()
+    if itemMetaSent then return nil end
+    itemMetaSent = true
+    local categories, folderOf, folders = {}, {}, {}
+    for name, definition in pairs(RSGCore.Shared.Items) do
+        if definition.type == 'folder' then
+            folders[name] = { label = definition.label, image = definition.image, category = definition.category or 'misc', description = definition.description or '' }
+        else
+            if definition.category then categories[name] = definition.category end
+            if definition.folder then folderOf[name] = definition.folder end
+        end
+    end
+    return { categories = categories, folderOf = folderOf, folders = folders }
+end
+
 -- @param items: table of items to display on the hotbar
 RegisterNetEvent('rsg-inventory:client:hotbar', function(items)
     local token = exports['rsg-core']:GenerateCSRFToken() -- CSRF token for NUI security
@@ -233,6 +252,7 @@ RegisterNetEvent('rsg-inventory:client:openInventory', function(items, other, se
         serverTime = serverTime,
         decayRules = BuildInventoryDecayRules(),
 		categories = config.categories,
+        itemMeta   = BuildInventoryItemMeta(),
         inventory  = items,
         slots      = Player.slots,      -- max inventory slots
         maxweight  = Player.weight,     -- max inventory weight
